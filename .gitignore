@@ -1,0 +1,28 @@
+# Binaries / builds
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Local config — contains machine-specific paths + wiki space id.
+# Use config.yaml.example as the template; each user copies their own.
+config.yaml
+config.yaml.bak
+
+# Runtime state / logs (never source)
+state.json
+*.log
+logs/
+
+# Scratch / temp
+*.tmp
+
+# Stray local capture files at repo root
+/delete
+/query
+/stop
+
+# OS
+.DS_Store
+Thumbs.db

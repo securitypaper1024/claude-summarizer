@@ -1,0 +1,60 @@
+# Claude Code → Feishu summarizer configuration.
+# Copy to config.yaml and adjust paths to your machine.
+
+# Root directory of Claude Code session storage. Each subdirectory is a project
+# (encoded path), and inside each project are <sessionId>.jsonl files.
+session_root: "C:/Users/<your-user>/.claude/projects"
+
+# Where to persist state.json (session_id -> doc_token mapping, mtime, etc).
+state_file: "C:/Users/<your-user>/.claude-summarizer/state.json"
+
+# Log file. Parent directories are auto-created. Leave empty to log to stdout only.
+log_file: "C:/Users/<your-user>/.claude-summarizer/logs/run.log"
+log_level: "INFO"   # DEBUG | INFO | WARN | ERROR
+
+# Cron-style schedule expressions, evaluated in the timezone below.
+# Three times daily: 12:00, 17:00, 00:00 (local).
+timezone: "Asia/Shanghai"
+schedule:
+  - "0 12 * * *"
+  - "0 17 * * *"
+  - "0 0 * * *"
+
+# Claude Code CLI binary. On Windows, prefer the .exe wrapper.
+claude:
+  bin: "C:/Users/<your-user>/.local/bin/claude.exe"
+  timeout_sec: 300      # per claude -p invocation
+  model: ""             # empty = claude's default; try "sonnet" for speed
+
+# lark-cli binary path. On Windows, npm installs a .cmd wrapper.
+# wiki_space_id is optional. When set, every created doc is auto-archived into
+# the wiki space (create via `lark-cli wiki +space-create --as user --name "..."`).
+lark_cli:
+  bin: "C:/Users/<your-user>/AppData/Roaming/npm/lark-cli.cmd"
+  wiki_space_id: ""        # e.g. "<your-wiki-space-id>"
+
+# Summary tuning (v2: one doc per day).
+summary:
+  min_new_events: 5               # skip a day unless this many dialogue events appeared that day (across all sessions)
+  max_chars_per_session: 60000    # truncate the day's transcript before sending to claude
+  daily_prompt_file: "prompts/daily.md"  # daily by-theme prompt; falls back to embedded default if missing
+  # daily_prompt: "..."           # uncomment to inline-override the daily prompt
+
+# Run-time guards.
+run:
+  max_workers: 1                  # future: parallel sessions; 1 = serial
+  per_trigger_max_sec: 1800       # whole-sweep hard timeout
+
+# Windows Service registration. Used by `install`/`uninstall`/`start`/`stop`.
+service:
+  user_name: ""                   # set on install via --user flag
+  password: ""                    # set on install via --password flag
+  display_name: "Claude Summarizer"
+  description: "Daily summarization of Claude Code sessions, uploaded to Feishu."
+
+# Extra environment variables to propagate to child processes (claude, lark-cli).
+# Claude Code on Windows needs git-bash to spawn its helper shell. If you see
+# "Claude Code on Windows requires git-bash" errors, set CLAUDE_CODE_GIT_BASH_PATH
+# to your Git for Windows bash.exe.
+env:
+  CLAUDE_CODE_GIT_BASH_PATH: "F:/Program Files/Git/bin/bash.exe"
