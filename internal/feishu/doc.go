@@ -242,11 +242,20 @@ func (c *Client) Append(ctx context.Context, docToken, markdownBody string) erro
 	return c.update(ctx, docToken, markdownBody, "append")
 }
 
-// Overwrite replaces the entire doc body with the given markdown. Used by the
-// v2 daily mode to regenerate a day's document in place. Same shape as Append,
-// just --command overwrite instead of append.
-func (c *Client) Overwrite(ctx context.Context, docToken, markdownBody string) error {
-	return c.update(ctx, docToken, markdownBody, "overwrite")
+// Overwrite replaces the entire doc body with the given markdown and sets the
+// doc title. Used by the v2 daily mode to regenerate a day's document in place.
+//
+// docs +update has no --title flag, and a plain overwrite resets the docx title
+// to "Untitled" (this was the daily-doc title bug). lark-cli's markdown importer
+// consumes a leading <title>…</title> element as the document title — the same
+// mechanism `docs +create --title` uses internally — so we prepend it on every
+// overwrite to keep the title correct across regenerations.
+func (c *Client) Overwrite(ctx context.Context, docToken, title, markdownBody string) error {
+	body := markdownBody
+	if strings.TrimSpace(title) != "" {
+		body = "<title>" + title + "</title>\n\n" + markdownBody
+	}
+	return c.update(ctx, docToken, body, "overwrite")
 }
 
 // update runs `docs +update --command <command>` with a markdown body via stdin.

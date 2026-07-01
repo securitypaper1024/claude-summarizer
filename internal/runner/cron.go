@@ -24,7 +24,7 @@ type TriggerFunc func(ctx context.Context)
 func NewCron(runner *Runner, schedule []string, trigger TriggerFunc, logger *slog.Logger) (*Cron, error) {
 	if trigger == nil {
 		trigger = func(ctx context.Context) {
-			runner.RunOnce(ctx, "")
+			runner.RunOnce(ctx, "", "")
 		}
 	}
 	if logger == nil {

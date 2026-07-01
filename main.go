@@ -229,16 +229,16 @@ func buildRunner(cfg *config.Config, logger *slog.Logger) (*runner.Runner, *stor
 }
 
 func cmdOnce(args []string) {
-	configPath, rest := parseCommonFlags(args)
-	onlySession := ""
-	if len(rest) > 0 {
-		onlySession = rest[0]
+	fs := flag.NewFlagSet("once", flag.ContinueOnError)
+	var configPath, onlySession, onlyDate string
+	fs.StringVar(&configPath, "config", "", "path to config.yaml")
+	fs.StringVar(&onlySession, "session", "", "only process this session id (debug)")
+	fs.StringVar(&onlyDate, "date", "", "only regenerate this date (YYYY-MM-DD), scanning all files (debug/backfill)")
+	if err := fs.Parse(args); err != nil {
+		fail(err)
 	}
-	// also allow --session
-	for i := 0; i < len(args); i++ {
-		if args[i] == "--session" && i+1 < len(args) {
-			onlySession = args[i+1]
-		}
+	if rest := fs.Args(); len(rest) > 0 && onlySession == "" {
+		onlySession = rest[0] // positional alias for --session
 	}
 
 	cfg, err := loadConfig(configPath)
@@ -260,7 +260,7 @@ func cmdOnce(args []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Run.PerTriggerMaxSec)*time.Second)
 	defer cancel()
 
-	stats, err := r.RunOnce(ctx, onlySession)
+	stats, err := r.RunOnce(ctx, onlySession, onlyDate)
 	if err != nil {
 		logger.Error("once failed", "err", err)
 		os.Exit(1)

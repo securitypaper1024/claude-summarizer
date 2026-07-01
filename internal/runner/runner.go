@@ -52,9 +52,12 @@ type Stats struct {
 	Errors        []string  `json:"errors,omitempty"`
 }
 
-// RunOnce does one daily sweep. onlySession, when non-empty, restricts the scan
-// to that single session (debugging); the day's doc then reflects only it.
-func (r *Runner) RunOnce(ctx context.Context, onlySession string) (*Stats, error) {
+// RunOnce does one daily sweep.
+//   - onlySession: when non-empty, restricts the scan to that one session (debug).
+//   - onlyDate: when non-empty (YYYY-MM-DD), regenerates ONLY that date, scanning
+//     every file regardless of mtime (debug/backfill). Otherwise it targets
+//     {yesterday, today}.
+func (r *Runner) RunOnce(ctx context.Context, onlySession, onlyDate string) (*Stats, error) {
 	if !r.mu.TryLock() {
 		return nil, errors.New("a previous run is still in progress; skipping")
 	}
@@ -63,7 +66,7 @@ func (r *Runner) RunOnce(ctx context.Context, onlySession string) (*Stats, error
 	stats := &Stats{StartedAt: time.Now()}
 	defer func() { stats.FinishedAt = time.Now() }()
 
-	r.logger.Info("run_once start", "only_session", onlySession)
+	r.logger.Info("run_once start", "only_session", onlySession, "only_date", onlyDate)
 
 	prompt, err := r.cfg.DailyPromptText()
 	if err != nil {
@@ -72,24 +75,29 @@ func (r *Runner) RunOnce(ctx context.Context, onlySession string) (*Stats, error
 
 	loc := r.cfg.Location()
 	now := time.Now().In(loc)
-	todayStr := now.Format("2006-01-02")
-	yesterdayStr := now.Add(-24 * time.Hour).Format("2006-01-02")
 
-	// First daily-mode run pins the start date so we never backfill history
-	// before the switch (old per-session docs are left untouched).
-	if r.store.GetDailyFirstDate() == "" {
-		r.store.SetDailyFirstDate(todayStr)
-	}
-	firstDate := r.store.GetDailyFirstDate()
-
-	// We only ever regenerate [yesterday, today]; the 00:00 tick picks up late
-	// last-night content via "yesterday". Dates before firstDate are excluded so
-	// we don't duplicate content already covered by old per-session docs.
-	targetSet := make(map[string]bool)
-	for _, d := range []string{yesterdayStr, todayStr} {
-		if d >= firstDate { // ISO YYYY-MM-DD compares chronologically
-			targetSet[d] = true
+	// targetSet: which dates to (re)generate this run. mtimeCutoff: files older
+	// than this are skipped (they can't carry target-date events).
+	// Default = {yesterday, today} so the 00:00 tick picks up late last-night
+	// content via "yesterday"; dates before daily_first_date are excluded so we
+	// don't duplicate content already covered by old per-session docs.
+	// onlyDate overrides to a single date and scans every file (backfill/debug).
+	var targetSet map[string]bool
+	var mtimeCutoff time.Time
+	if onlyDate != "" {
+		targetSet = map[string]bool{onlyDate: true}
+	} else {
+		if r.store.GetDailyFirstDate() == "" {
+			r.store.SetDailyFirstDate(now.Format("2006-01-02"))
 		}
+		firstDate := r.store.GetDailyFirstDate()
+		targetSet = map[string]bool{}
+		for _, d := range []string{now.Add(-24 * time.Hour).Format("2006-01-02"), now.Format("2006-01-02")} {
+			if d >= firstDate { // ISO YYYY-MM-DD compares chronologically
+				targetSet[d] = true
+			}
+		}
+		mtimeCutoff = startOfDay(now).Add(-24 * time.Hour) // start of yesterday
 	}
 
 	files, err := session.Scan(r.cfg.SessionRoot)
@@ -97,10 +105,8 @@ func (r *Runner) RunOnce(ctx context.Context, onlySession string) (*Stats, error
 		return stats, fmt.Errorf("scan sessions: %w", err)
 	}
 
-	// Only recent files can carry yesterday/today events: an event is appended
-	// to its file when it happens, so a file holding a yesterday/today event
-	// must have mtime >= start of yesterday. This keeps the per-run scan small.
-	startOfYesterday := startOfDay(now).Add(-24 * time.Hour)
+	// mtimeCutoff (zero when onlyDate targets a historical date) keeps the
+	// default per-run scan to recent files that can carry yesterday/today events.
 	sig := r.cfg.Summary.FeedbackLoopSignature
 
 	buckets := make(map[string][]session.GroupedEvent)
@@ -111,7 +117,7 @@ func (r *Runner) RunOnce(ctx context.Context, onlySession string) (*Stats, error
 		if onlySession != "" && f.SessionID != onlySession {
 			continue
 		}
-		if f.Mtime.Before(startOfYesterday) {
+		if !mtimeCutoff.IsZero() && f.Mtime.Before(mtimeCutoff) {
 			continue // out of scope, not an error
 		}
 		prev, _ := r.store.Get(f.SessionID)
@@ -238,7 +244,7 @@ func (r *Runner) RunOnce(ctx context.Context, onlySession string) (*Stats, error
 				return s
 			})
 		} else {
-			if oerr := r.feishu.Overwrite(ctx, prevDoc.DocToken, bodyMD); oerr != nil {
+			if oerr := r.feishu.Overwrite(ctx, prevDoc.DocToken, dailyTitle(d), bodyMD); oerr != nil {
 				stats.Failed++
 				msg := fmt.Sprintf("feishu overwrite day %s: %v", d, oerr)
 				stats.Errors = append(stats.Errors, msg)
